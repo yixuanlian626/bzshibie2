@@ -31,9 +31,10 @@ infer_conf = st.sidebar.slider(
     help="YOLO 检测框的最小置信度，低于此值的数字框会被直接丢弃。"
 )
 
-filter_conf = st.sidebar.slider(
-    "结果筛选置信度阈值", 
-    min_value=0.0, max_value=1.0, value=0.50, step=0.05,
+# 将 slider 改为 number_input，支持手动输入任意精度（如 0.63）
+filter_conf = st.sidebar.number_input(
+    "结果筛选置信度阈值",
+    min_value=0.0, max_value=1.0, value=0.50, step=0.01, format="%.2f",
     help="一张图片中所有数字框的平均置信度若低于此值，该图片的结果将被直接舍弃（CSV中不出现该行）。"
 )
 
