@@ -56,74 +56,74 @@ if app_mode == "🔍 识别板块":
             st.session_state.zip_result_df = None
             
             model = load_model()
-            work_dir = tempfile.mkdtemp()
+            
+            # 增加状态提示，告诉用户现在在干嘛
+            status = st.empty()
+            status.info("📦 正在读取压缩包并分配内存...")
+            progress = st.progress(0.0)
+            
+            result_rows = []
+            
             try:
-                zip_path = os.path.join(work_dir, uploaded_zip.name)
-                with open(zip_path, "wb") as f:
-                    f.write(uploaded_zip.getbuffer())
+                # 直接用内存加载 ZIP，不再写入磁盘，省去解压和删文件的 IO 时间
+                with zipfile.ZipFile(uploaded_zip, 'r') as zf:
+                    # 过滤出图片文件
+                    image_files = [name for name in zf.namelist() if name.lower().endswith(('.jpg', '.jpeg', '.png'))]
+                    
+                    def sort_key(name):
+                        stem = os.path.splitext(os.path.basename(name))[0]
+                        return int(stem) if stem.isdigit() else 0
+                    
+                    image_files.sort(key=sort_key)
+                    
+                    if not image_files:
+                        st.error("压缩包内没有找到图片。")
+                    else:
+                        status.info(f"🚀 准备就绪，共 {len(image_files)} 张图片。开始识别...")
+                        
+                        for i, img_name in enumerate(image_files):
+                            time_str = os.path.splitext(os.path.basename(img_name))[0]
+                            
+                            # 从内存中读取单张图片的字节流
+                            img_bytes = zf.read(img_name)
+                            
+                            # 直接传入字节流进行推理（极速，免去了保存到本地再读取的步骤）
+                            results = model(img_bytes, conf=infer_conf, imgsz=640, verbose=False)
+                            r = results[0]
+                            boxes = r.boxes
 
-                extract_dir = os.path.join(work_dir, "imgs")
-                os.makedirs(extract_dir, exist_ok=True)
-                with zipfile.ZipFile(zip_path, "r") as zf:
-                    zf.extractall(extract_dir)
+                            if len(boxes) > 0:
+                                items = []
+                                for box in boxes:
+                                    cls_id = int(box.cls[0])
+                                    cls_name = model.names[cls_id]
+                                    conf = float(box.conf[0])
+                                    x1 = float(box.xyxy[0][0])
+                                    items.append((x1, cls_name, conf))
 
-                def sort_key(name):
-                    stem = os.path.splitext(name)[0]
-                    return int(stem) if stem.isdigit() else 0
+                                items.sort(key=lambda t: t[0])
+                                emf_str = "".join(t[1] for t in items)
+                                avg_conf = sum(t[2] for t in items) / len(items)
 
-                image_files = sorted(
-                    [f for f in os.listdir(extract_dir)
-                     if f.lower().endswith((".jpg", ".jpeg", ".png"))],
-                    key=sort_key,
-                )
+                                if avg_conf >= filter_conf:
+                                    result_rows.append([time_str, emf_str, round(avg_conf, 4)])
 
-                if not image_files:
-                    st.error("压缩包内没有找到图片。")
-                else:
-                    result_rows = []
-                    progress = st.progress(0.0)
-                    status = st.empty()
+                            progress.progress((i + 1) / len(image_files))
+                            status.info(f"正在自动识别：已处理 {i + 1}/{len(image_files)} 张图片")
 
-                    for i, img_file in enumerate(image_files):
-                        img_path = os.path.join(extract_dir, img_file)
-                        time_str = os.path.splitext(img_file)[0]
+                            del results, r, img_bytes
+                            gc.collect()
+                            if torch.cuda.is_available():
+                                torch.cuda.empty_cache()
 
-                        results = model(img_path, conf=infer_conf)
-                        r = results[0]
-                        boxes = r.boxes
+                        # 将结果存入 session_state，这样点击下载后状态不会丢失
+                        df = pd.DataFrame(result_rows, columns=["time", "EMF", "Confidence Level"])
+                        st.session_state.zip_result_df = df
+                        status.success("✅ 识别完成！")
+            except Exception as e:
+                st.error(f"处理过程中出现错误: {e}")
 
-                        if len(boxes) > 0:
-                            items = []
-                            for box in boxes:
-                                cls_id = int(box.cls[0])
-                                cls_name = model.names[cls_id]
-                                conf = float(box.conf[0])
-                                x1 = float(box.xyxy[0][0])
-                                items.append((x1, cls_name, conf))
-
-                            items.sort(key=lambda t: t[0])
-                            emf_str = "".join(t[1] for t in items)
-                            avg_conf = sum(t[2] for t in items) / len(items)
-
-                            if avg_conf >= filter_conf:
-                                result_rows.append([time_str, emf_str, round(avg_conf, 4)])
-
-                        progress.progress((i + 1) / len(image_files))
-                        status.text(f"正在自动识别：已处理 {i + 1}/{len(image_files)} 张图片")
-
-                        del results, r
-                        gc.collect()
-                        if torch.cuda.is_available():
-                            torch.cuda.empty_cache()
-
-                    # 将结果存入 session_state，这样点击下载后状态不会丢失
-                    df = pd.DataFrame(result_rows, columns=["time", "EMF", "Confidence Level"])
-                    st.session_state.zip_result_df = df
-                    status.text("✅ 识别完成！")
-            finally:
-                shutil.rmtree(work_dir, ignore_errors=True)
-
-        # 从 session_state 读取数据并提供下载（只要不删除文件，按钮一直在）
+        # 从 session_state 读取数据并提供下载
         if st.session_state.get("zip_result_df") is not None:
             csv_bytes = st.session_state.zip_result_df.to_csv(index=False).encode("utf-8-sig")
             st.download_button(
