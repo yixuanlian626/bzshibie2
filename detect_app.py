@@ -179,7 +179,18 @@ elif app_mode == "📊 合并与绘图板块":
                 merged = merged.sort_values("_sort").drop(columns=["_sort"]).reset_index(drop=True)
                 merged = merged.drop_duplicates(subset=["time"], keep="first")
                 merged["EMF"] = pd.to_numeric(merged["EMF"], errors='coerce')
+                # ================= 新增过滤代码 =================
+                # 确保 Confidence Level 也是数字格式
+                merged["Confidence Level"] = pd.to_numeric(merged["Confidence Level"], errors='coerce')
                 
+                # 按照侧边栏设定的 filter_conf 过滤掉低于阈值的行，并防止空值通过
+                merged = merged[merged["Confidence Level"] >= filter_conf]
+                merged = merged.dropna(subset=["Confidence Level"])
+                # ================================================
+                
+                # 存入 session_state 保持状态
+                st.session_state.merged_df = merged
+
                 # 存入 session_state 保持状态
                 st.session_state.merged_df = merged
             else:
